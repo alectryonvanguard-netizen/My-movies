@@ -38,7 +38,8 @@ class AppContainer(val context: Context) {
     private val sportsDb: SportsDbApi = retrofit("https://www.thesportsdb.com/").create(SportsDbApi::class.java)
     private val footballData: FootballDataApi = retrofit("https://api.football-data.org/").create(FootballDataApi::class.java)
     val db: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "mymovie.db")
-        .addMigrations(AppDatabase.MIGRATION_1_2).build()
+        .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
+        .fallbackToDestructiveMigration().build() // never crash on a database mismatch: rebuild instead
 
     /** For work that must outlive a screen (saving progress, downloads). */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -48,5 +49,5 @@ class AppContainer(val context: Context) {
     val news = NewsRepository(client, prefs, java.io.File(context.cacheDir, "news_cache.json"))
     val downloader = Downloader(context, db.dao(), client, appScope)
 
-    init { appScope.launch { db.dao().pauseAllActive() } } // downloads interrupted by a process death become resumable
+    init { appScope.launch { runCatching { db.dao().pauseAllActive() } } } // downloads interrupted by a process death become resumable
 }
