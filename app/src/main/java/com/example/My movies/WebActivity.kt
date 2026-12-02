@@ -119,7 +119,9 @@ class WebActivity : ComponentActivity() {
                 }
             }
         })
-        web.loadUrl(url)
+        val referer = intent.getStringExtra("referer")
+        // YouTube's embed player requires an identifying Referer from apps; without it many videos show a player-configuration error.
+        if (referer != null) web.loadUrl(url, mapOf("Referer" to referer)) else web.loadUrl(url)
     }
 
     private fun exitFullscreen() {
@@ -137,9 +139,9 @@ class WebActivity : ComponentActivity() {
 
     companion object {
         /** Opens an https page inside the app. */
-        fun open(context: Context, url: String, title: String = "") {
+        fun open(context: Context, url: String, title: String = "", referer: String? = null) {
             val secure = url.replaceFirst("http://", "https://")
-            context.startActivity(Intent(context, WebActivity::class.java).putExtra("url", secure).putExtra("title", title))
+            context.startActivity(Intent(context, WebActivity::class.java).putExtra("url", secure).putExtra("title", title).putExtra("referer", referer))
         }
     }
 }
