@@ -101,4 +101,32 @@ class Prefs(context: Context) {
     var alertNewsFlash: Boolean
         get() = sp.getBoolean("alert_news_flash", false)
         set(v) { sp.edit().putBoolean("alert_news_flash", v).apply() }
+
+    // Follow topics, quiet hours, streaming alerts, AI key
+    var followTopics: List<String>
+        get() = sp.getString("topics", "")?.split("|")?.filter { it.isNotBlank() } ?: emptyList()
+        set(v) { sp.edit().putString("topics", v.joinToString("|")).apply() }
+    var alertStreaming: Boolean
+        get() = sp.getBoolean("alert_streaming", true)
+        set(v) { sp.edit().putBoolean("alert_streaming", v).apply() }
+    var quietEnabled: Boolean
+        get() = sp.getBoolean("quiet_on", false)
+        set(v) { sp.edit().putBoolean("quiet_on", v).apply() }
+    var quietStart: Int
+        get() = sp.getInt("quiet_start", 23)
+        set(v) { sp.edit().putInt("quiet_start", v).apply() }
+    var quietEnd: Int
+        get() = sp.getInt("quiet_end", 7)
+        set(v) { sp.edit().putInt("quiet_end", v).apply() }
+    fun inQuietHours(): Boolean {
+        if (!quietEnabled) return false
+        val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        return if (quietStart < quietEnd) h in quietStart until quietEnd else (h >= quietStart || h < quietEnd)
+    }
+    var flashCats: Set<String>
+        get() = sp.getStringSet("flash_cats", null)?.toSet() ?: setOf("Movies", "Sports", "Reddit")
+        set(v) { sp.edit().putStringSet("flash_cats", v).apply() }
+    var groqKey: String
+        get() = secret("groq_key")
+        set(v) { setSecret("groq_key", v) }
 }
