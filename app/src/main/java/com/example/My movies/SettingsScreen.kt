@@ -55,6 +55,15 @@ fun SettingsScreen() {
     var tg by remember { mutableStateOf(p.telegramChannels) }
     var newSub by remember { mutableStateOf("") }
     var newTg by remember { mutableStateOf("") }
+    var topics by remember { mutableStateOf(p.followTopics) }
+    var newTopic by remember { mutableStateOf("") }
+    var aStream by remember { mutableStateOf(p.alertStreaming) }
+    var quiet by remember { mutableStateOf(p.quietEnabled) }
+    var qStart by remember { mutableStateOf(p.quietStart) }
+    var qEnd by remember { mutableStateOf(p.quietEnd) }
+    var flashCats by remember { mutableStateOf(p.flashCats) }
+    var groq by remember { mutableStateOf("") }
+    var groqSaved by remember { mutableStateOf(p.groqKey.isNotBlank()) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
@@ -140,6 +149,21 @@ fun SettingsScreen() {
         SwitchRow("Sports alerts", "Important: kick-off soon and final scores for competitions you follow (star icon in Live Sports).", aSports) { aSports = it; p.alertSports = it }
         SwitchRow("Daily headline digest", "One notification a day with a movie and a sports headline.", aNews) { aNews = it; p.alertNews = it }
         SwitchRow("New headline alerts", "A notification for fresh movie and sports headlines (up to 3 per check).", aFlash) { aFlash = it; p.alertNewsFlash = it }
+        SwitchRow("Now streaming alerts", "Important: a watchlist movie appears on a streaming service in your region, free ones included.", aStream) { aStream = it; p.alertStreaming = it }
+        Text("Headline alert categories", style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Movies", "Sports", "Reddit").forEach { cat ->
+                FilterChip(cat in flashCats, { flashCats = if (cat in flashCats) flashCats - cat else flashCats + cat; p.flashCats = flashCats }, { Text(cat) })
+            }
+        }
+        SwitchRow("Quiet hours", "No alerts during this time.", quiet) { quiet = it; p.quietEnabled = it }
+        if (quiet) {
+            val hours = (0..23).map { "%02d:00".format(it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("From"); DropdownChip("Start", hours, qStart) { it?.let { h -> qStart = h; p.quietStart = h } }
+                Text("to"); DropdownChip("End", hours, qEnd) { it?.let { h -> qEnd = h; p.quietEnd = h } }
+            }
+        }
         SwitchRow("Fast alerts (every 2 minutes)", "Keeps a small notification on and uses more battery. Free data sources may still publish results later.", aFast) {
             aFast = it; p.fastMode = it
             if (it) FastAlertsService.start(ctx) else FastAlertsService.stop(ctx)
@@ -158,6 +182,31 @@ fun SettingsScreen() {
             else toast("Notifications are blocked. Allow them in Android settings.")
         }) { Text("Send a test notification") }
         Text("Normal mode checks about every 30 minutes (Android does not allow background checks more often than every 15 minutes). Fast mode checks every 2 minutes. Both poll free data sources, so they are not real-time goal alerts.", style = MaterialTheme.typography.bodySmall, color = TextDim)
+
+        HorizontalDivider()
+        Text("Follow topics & teams", style = MaterialTheme.typography.titleMedium)
+        Text("Add words such as Marvel, Arsenal or a director's name. Headlines containing them get an important alert and appear under the Following chip in News.", style = MaterialTheme.typography.bodySmall, color = TextDim)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            OutlinedTextField(newTopic, { newTopic = it.trimStart() }, singleLine = true, label = { Text("Topic or team") }, modifier = Modifier.weight(1f))
+            Button(enabled = newTopic.trim().length >= 2 && topics.none { it.equals(newTopic.trim(), true) }, onClick = { topics = topics + newTopic.trim().replace("|", ""); p.followTopics = topics; newTopic = "" }) { Text("Add") }
+        }
+        topics.forEach { t ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(t, Modifier.weight(1f)); TextButton(onClick = { topics = topics - t; p.followTopics = topics }) { Text("Remove") }
+            }
+        }
+
+        HorizontalDivider()
+        Text("AI briefing (optional)", style = MaterialTheme.typography.titleMedium)
+        Text("Uses your own free Groq key to write a short briefing from the headlines on screen (sparkle button in News). Only headlines are sent. The key is stored encrypted on this device.", style = MaterialTheme.typography.bodySmall, color = TextDim)
+        OutlinedButton(onClick = { open("https://console.groq.com/keys") }) { Text("Get a free Groq key") }
+        OutlinedTextField(groq, { groq = it.trim() }, singleLine = true, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(),
+            label = { Text(if (groqSaved) "Groq key saved — replace" else "Groq API key") })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = groq.isNotBlank(), onClick = { p.groqKey = groq; groq = ""; groqSaved = true; toast("Saved") }) { Text("Save") }
+            if (groqSaved) OutlinedButton(onClick = { p.groqKey = ""; groqSaved = false; toast("Removed") }) { Text("Remove") }
+        }
+        Text("Widget: long-press your home screen, choose Widgets, then My Movie, to add the latest-headlines widget.", style = MaterialTheme.typography.bodySmall, color = TextDim)
 
         HorizontalDivider()
         Text("Reddit & Telegram", style = MaterialTheme.typography.titleMedium)
