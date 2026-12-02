@@ -18,7 +18,7 @@ val ANIME_PARAMS = mapOf("with_genres" to "16", "with_original_language" to "ja"
 data class MediaItem(
     val id: Int, val type: MediaType, val title: String, val overview: String,
     val posterUrl: String?, val backdropUrl: String?, val rating: Double, val year: String,
-    val genreIds: List<Int>, val language: String?
+    val genreIds: List<Int>, val language: String?, val releaseDate: String = ""
 ) { val key: String get() = "${type.path}:$id" }
 
 data class FreeItem(val identifier: String, val title: String, val year: String?) {
