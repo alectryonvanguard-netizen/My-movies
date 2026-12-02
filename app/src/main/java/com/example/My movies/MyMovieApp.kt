@@ -1,6 +1,11 @@
 package com.mymovie.app
 
 import android.app.Application
+import android.content.Intent
+import android.os.Process
+import android.util.Log
+import java.io.File
+import kotlin.system.exitProcess
 import android.content.Context
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -20,6 +25,8 @@ class MyMovieApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        if (inCrashProcess()) return
+        installCrashHandler()
         container = AppContainer(this)
         Notifier.createChannels(this)
         container.appScope.launch { runCatching { container.news.load("All") } } // warm the news cache so News opens instantly
@@ -34,6 +41,22 @@ class MyMovieApp : Application(), ImageLoaderFactory {
             PeriodicWorkRequestBuilder<RefreshWorker>(6, TimeUnit.HOURS)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
         )
+    }
+
+    private fun inCrashProcess(): Boolean =
+        runCatching { File("/proc/self/cmdline").readText().trim('\u0000').endsWith(":crash") }.getOrDefault(false)
+
+    /** Instead of closing silently, show the error text so it can be copied and fixed. */
+    private fun installCrashHandler() {
+        Thread.setDefaultUncaughtExceptionHandler { _, e ->
+            val trace = Log.getStackTraceString(e)
+            runCatching { File(filesDir, "last_crash.txt").writeText(trace) }
+            runCatching {
+                startActivity(Intent(this, CrashActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("trace", trace.take(30000)))
+            }
+            Process.killProcess(Process.myPid())
+            exitProcess(10)
+        }
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
