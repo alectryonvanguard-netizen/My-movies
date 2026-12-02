@@ -103,4 +103,13 @@ interface AppDao {
 
     @Query("DELETE FROM search_history")
     suspend fun clearSearches()
+
+    // Saved articles (read later)
+    @Query("SELECT * FROM saved_articles ORDER BY savedAt DESC")
+    fun savedArticles(): Flow<List<SavedArticleEntity>>
+
+    @Upsert suspend fun upsertSaved(e: SavedArticleEntity)
+
+    @Query("DELETE FROM saved_articles WHERE link = :link")
+    suspend fun deleteSaved(link: String)
 }
