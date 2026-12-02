@@ -49,6 +49,7 @@ fun SettingsScreen() {
     var aSports by remember { mutableStateOf(p.alertSports) }
     var aNews by remember { mutableStateOf(p.alertNews) }
     var aFast by remember { mutableStateOf(p.fastMode) }
+    var aFlash by remember { mutableStateOf(p.alertNewsFlash) }
     var followed by remember { mutableStateOf(p.followedLeagues) }
     var redditSubs by remember { mutableStateOf(p.subreddits) }
     var tg by remember { mutableStateOf(p.telegramChannels) }
@@ -138,6 +139,7 @@ fun SettingsScreen() {
         SwitchRow("Movie alerts", "Important: watchlist movies on release day. Normal: popular releases today.", aMovies) { aMovies = it; p.alertMovies = it }
         SwitchRow("Sports alerts", "Important: kick-off soon and final scores for competitions you follow (star icon in Live Sports).", aSports) { aSports = it; p.alertSports = it }
         SwitchRow("Daily headline digest", "One notification a day with a movie and a sports headline.", aNews) { aNews = it; p.alertNews = it }
+        SwitchRow("New headline alerts", "A notification for fresh movie and sports headlines (up to 3 per check).", aFlash) { aFlash = it; p.alertNewsFlash = it }
         SwitchRow("Fast alerts (every 2 minutes)", "Keeps a small notification on and uses more battery. Free data sources may still publish results later.", aFast) {
             aFast = it; p.fastMode = it
             if (it) FastAlertsService.start(ctx) else FastAlertsService.stop(ctx)
