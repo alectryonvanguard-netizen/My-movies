@@ -7,14 +7,20 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [LibraryEntity::class, HistoryEntity::class, SourceEntity::class, LocalVideoEntity::class,
-        DownloadEntity::class, SearchHistoryEntity::class],
-    version = 2,
+        DownloadEntity::class, SearchHistoryEntity::class, SavedArticleEntity::class],
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): AppDao
 
     companion object {
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS saved_articles (link TEXT NOT NULL, title TEXT NOT NULL, source TEXT NOT NULL, category TEXT NOT NULL, image TEXT, published INTEGER, savedAt INTEGER NOT NULL, PRIMARY KEY(link))")
+            }
+        }
+
         /** Keeps watchlist, history and sources; replaces the v1 system-downloader table. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
