@@ -32,6 +32,7 @@ data class CrewMember(val name: String, val job: String, val id: Int)
 enum class VideoKind(val label: String) { TRAILER("Trailer"), TEASER("Teaser"), CLIP("Clip"), PREVIEW("Preview"), OTHER("Video") }
 data class VideoInfo(val key: String, val name: String, val kind: VideoKind) {
     val url get() = "https://www.youtube.com/watch?v=$key"
+    val embedUrl get() = "https://www.youtube.com/embed/$key?autoplay=1&playsinline=1&rel=0&fs=1"
 }
 
 data class Episode(val number: Int, val name: String, val overview: String, val stillUrl: String?, val runtime: Int?, val airDate: String?)
