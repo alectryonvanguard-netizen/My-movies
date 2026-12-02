@@ -97,4 +97,8 @@ class Prefs(context: Context) {
     var fastMode: Boolean
         get() = sp.getBoolean("fast_mode", false)
         set(v) { sp.edit().putBoolean("fast_mode", v).apply() }
+
+    var alertNewsFlash: Boolean
+        get() = sp.getBoolean("alert_news_flash", false)
+        set(v) { sp.edit().putBoolean("alert_news_flash", v).apply() }
 }
