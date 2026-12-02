@@ -27,6 +27,8 @@ class AlertsWorker(private val ctx: Context, params: WorkerParameters) : Corouti
         if (!Notifier.enabled(ctx)) return Result.success()
         if (p.alertSports) runCatching { sports(c) }
         if (p.alertMovies && p.due("movies_check", 6 * 3600_000L)) runCatching { movies(c) }
+        if (p.alertNewsFlash) runCatching { newsFlash(c) }
+        else if (p.due("news_warm", 20 * 60_000L)) runCatching { c.news.load("All") }
         if (p.alertNews && p.due("news_digest", 24 * 3600_000L)) runCatching { digest(c) }
         return Result.success()
     }
@@ -74,6 +76,18 @@ class AlertsWorker(private val ctx: Context, params: WorkerParameters) : Corouti
                     if (c.prefs.markNotified("ft:${e.key}"))
                         Notifier.send(ctx, "ft${e.key}", Notifier.HIGH, "Full time · ${l.name}", "${e.home} ${e.homeScore} - ${e.awayScore} ${e.away}")
                 }
+            }
+        }
+    }
+
+    /** New headlines from the last 3 hours (max 3 per check). The first run only records what already exists. */
+    private suspend fun newsFlash(c: AppContainer) {
+        val first = c.prefs.markNotified("news_seeded")
+        val cutoff = System.currentTimeMillis() - 3 * 3600_000L
+        var sent = 0
+        c.news.load("All").filter { (it.published ?: 0L) > cutoff }.sortedByDescending { it.published }.forEach { n ->
+            if (c.prefs.markNotified("n:${n.link}") && !first && sent < 3) {
+                Notifier.send(ctx, "n" + n.link, Notifier.NORMAL, n.source, n.title); sent++
             }
         }
     }
