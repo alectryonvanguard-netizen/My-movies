@@ -2,23 +2,40 @@ package com.mymovie.app.data
 
 import android.text.Html
 import android.util.Xml
+import com.mymovie.app.data.remote.Network
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.xmlpull.v1.XmlPullParser
+import java.io.File
 import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
+@Serializable
 data class NewsItem(val title: String, val link: String, val source: String, val category: String, val published: Long?, val image: String?)
 data class Feed(val source: String, val url: String, val category: String)
 
-/** Headlines come from publishers' public RSS feeds. Only the headline, picture and link are shown; articles open on the publisher's page. */
-class NewsRepository(private val client: OkHttpClient, private val prefs: Prefs) {
+/**
+ * Headlines from publishers' public RSS feeds and subreddits. Fast by design: every feed is fetched in parallel with a
+ * 7-second limit, results appear as each feed finishes, and everything is cached on disk so the screen opens instantly.
+ * Only the headline, picture and link are kept; articles open on the publisher's page.
+ */
+class NewsRepository(client: OkHttpClient, private val prefs: Prefs, private val cacheFile: File) {
+    private val fast = client.newBuilder().callTimeout(7, TimeUnit.SECONDS).build()
+    private val store = LinkedHashMap<String, NewsItem>()
+    private val lock = Any()
+    private var loaded = false
+
     private val baseFeeds = listOf(
         Feed("Variety", "https://variety.com/feed/", "Movies"),
         Feed("Deadline", "https://deadline.com/feed/", "Movies"),
@@ -31,23 +48,58 @@ class NewsRepository(private val client: OkHttpClient, private val prefs: Prefs)
         Feed("BBC Rugby Union", "https://feeds.bbci.co.uk/sport/rugby-union/rss.xml", "Rugby"),
         Feed("BBC Formula 1", "https://feeds.bbci.co.uk/sport/formula1/rss.xml", "Formula 1")
     )
-    /** Built-in publisher feeds plus the subreddits you chose in Settings (public Reddit RSS, headline + link only). */
     val feeds: List<Feed> get() = baseFeeds + prefs.subreddits.map { Feed("r/$it", "https://www.reddit.com/r/$it/.rss?limit=20", "Reddit") }
     private val sportsCats = setOf("Sports", "Football", "Cricket", "Tennis", "Golf", "Rugby", "Formula 1")
     val categories = listOf("All", "Movies", "Sports", "Football", "Cricket", "Tennis", "Golf", "Rugby", "Formula 1", "Reddit", "Telegram")
 
-    suspend fun load(category: String): List<NewsItem> = withContext(Dispatchers.IO) {
-        val chosen = feeds.filter {
-            when (category) { "All" -> true; "Sports" -> it.category in sportsCats; else -> it.category == category }
+    private fun matches(category: String, itemCategory: String) =
+        when (category) { "All" -> true; "Sports" -> itemCategory in sportsCats; else -> itemCategory == category }
+
+    private fun loadDisk() {
+        if (loaded) return
+        loaded = true
+        runCatching {
+            Network.json.decodeFromString(ListSerializer(NewsItem.serializer()), cacheFile.readText()).forEach { store[it.link] = it }
         }
-        coroutineScope {
-            chosen.map { f -> async { runCatching { fetch(f) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
-        }.distinctBy { it.link }.sortedByDescending { it.published ?: 0L }.take(80)
+    }
+
+    /** Instant: whatever was fetched last time. */
+    fun cached(category: String): List<NewsItem> = synchronized(lock) {
+        loadDisk()
+        store.values.filter { matches(category, it.category) }.sortedByDescending { it.published ?: 0L }.take(120)
+    }
+
+    /** Emits the growing list each time a feed answers, newest first. */
+    fun refresh(category: String): Flow<List<NewsItem>> = channelFlow {
+        val chosen = feeds.filter { matches(category, it.category) }
+        chosen.map { f ->
+            launch(Dispatchers.IO) {
+                val got = runCatching { fetch(f) }.getOrDefault(emptyList())
+                if (got.isNotEmpty()) {
+                    synchronized(lock) { loadDisk(); got.forEach { store[it.link] = it } }
+                    send(cached(category))
+                }
+            }
+        }.joinAll()
+        withContext(Dispatchers.IO + NonCancellable) {
+            synchronized(lock) {
+                val cutoff = System.currentTimeMillis() - 3 * 86_400_000L
+                store.values.removeAll { (it.published ?: Long.MAX_VALUE) < cutoff }
+                while (store.size > 500) store.remove(store.keys.first())
+                runCatching { cacheFile.writeText(Network.json.encodeToString(ListSerializer(NewsItem.serializer()), store.values.toList())) }
+            }
+        }
+    }
+
+    suspend fun load(category: String): List<NewsItem> {
+        var last = cached(category)
+        refresh(category).collect { last = it }
+        return last.take(80)
     }
 
     private fun fetch(feed: Feed): List<NewsItem> {
         val req = Request.Builder().url(feed.url).header("User-Agent", "android:com.mymovie.app:1.0 (personal news reader)").build()
-        client.newCall(req).execute().use { r ->
+        fast.newCall(req).execute().use { r ->
             if (!r.isSuccessful) return emptyList()
             return parse(r.body?.byteStream() ?: return emptyList(), feed)
         }
