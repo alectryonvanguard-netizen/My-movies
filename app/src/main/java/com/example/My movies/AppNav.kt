@@ -68,7 +68,7 @@ fun AppNav() {
             containerColor = Black,
             contentWindowInsets = WindowInsets.navigationBars,
             topBar = {
-                if (current != null && current != Dest.Discover) {
+                if (current != null && current != Dest.Discover && current != Dest.News) {
                     TopBar(showMenu = !wide, onMenu = { scope.launch { drawerState.open() } }, onSearch = { nav.navigate("search") })
                 }
             }
@@ -114,7 +114,12 @@ fun AppNav() {
                 composable("person/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) { e ->
                     PersonScreen(e.arguments?.getInt("id") ?: 0, { nav.popBackStack() }, { openItem(it.type, it.id) }, { go(Dest.Settings) })
                 }
-                composable("news") { NewsScreen() }
+                composable("news") {
+                    NewsScreen(
+                        showMenu = !wide, onMenu = { scope.launch { drawerState.open() } },
+                        onSearch = { q -> nav.navigate(if (q.isBlank()) "search" else "search?q=${Uri.encode(q)}") }
+                    )
+                }
                 composable("library") { LibraryScreen({ openItem(it.type, it.id) }, { q -> nav.navigate("search?q=${Uri.encode(q)}") }) }
                 composable("downloads") { DownloadsScreen { t, id -> openItem(t, id) } }
                 composable("settings") { SettingsScreen() }
