@@ -43,13 +43,9 @@ data class SourceEntity(
 )
 
 @Entity(tableName = "local_videos")
-data class LocalVideoEntity(
-    @PrimaryKey val uri: String,
-    val name: String,
-    val addedAt: Long
-)
+data class LocalVideoEntity(@PrimaryKey val uri: String, val name: String, val addedAt: Long)
 
-/** Download status: QUEUED, RUNNING, PAUSED, COMPLETED, FAILED */
+/** status: QUEUED, RUNNING, PAUSED, COMPLETED, FAILED */
 @Entity(tableName = "downloads")
 data class DownloadEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -65,8 +61,10 @@ data class DownloadEntity(
 )
 
 @Entity(tableName = "search_history")
-data class SearchHistoryEntity(
-    @PrimaryKey val term: String,
-    val kind: String,
-    val updatedAt: Long
+data class SearchHistoryEntity(@PrimaryKey val term: String, val kind: String, val updatedAt: Long)
+
+@Entity(tableName = "saved_articles")
+data class SavedArticleEntity(
+    @PrimaryKey val link: String, val title: String, val source: String, val category: String,
+    val image: String?, val published: Long?, val savedAt: Long
 )
