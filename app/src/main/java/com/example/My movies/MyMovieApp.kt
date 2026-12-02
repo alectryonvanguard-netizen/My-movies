@@ -11,6 +11,7 @@ import com.mymovie.app.work.RefreshWorker
 import com.mymovie.app.work.AlertsWorker
 import com.mymovie.app.notify.Notifier
 import com.mymovie.app.work.FastAlertsService
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 class MyMovieApp : Application(), ImageLoaderFactory {
@@ -21,6 +22,7 @@ class MyMovieApp : Application(), ImageLoaderFactory {
         super.onCreate()
         container = AppContainer(this)
         Notifier.createChannels(this)
+        container.appScope.launch { runCatching { container.news.load("All") } } // warm the news cache so News opens instantly
         if (container.prefs.fastMode) FastAlertsService.start(this)
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             "alerts", ExistingPeriodicWorkPolicy.KEEP,
