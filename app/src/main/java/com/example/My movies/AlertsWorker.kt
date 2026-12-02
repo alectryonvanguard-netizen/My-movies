@@ -9,6 +9,8 @@ import com.mymovie.app.data.EventState
 import com.mymovie.app.data.MediaType
 import com.mymovie.app.data.SportLeague
 import com.mymovie.app.notify.Notifier
+import com.mymovie.app.data.NewsItem
+import com.mymovie.app.widget.HeadlinesWidget
 import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -25,11 +27,13 @@ class AlertsWorker(private val ctx: Context, params: WorkerParameters) : Corouti
         val c = ctx.appContainer
         val p = c.prefs
         if (!Notifier.enabled(ctx)) return Result.success()
+        if (p.inQuietHours()) return Result.success()
         if (p.alertSports) runCatching { sports(c) }
-        if (p.alertMovies && p.due("movies_check", 6 * 3600_000L)) runCatching { movies(c) }
-        if (p.alertNewsFlash) runCatching { newsFlash(c) }
+        if ((p.alertMovies || p.alertStreaming) && p.due("movies_check", 3 * 3600_000L)) runCatching { movies(c) }
+        if (p.alertNewsFlash || p.followTopics.isNotEmpty()) runCatching { newsFlash(c) }
         else if (p.due("news_warm", 20 * 60_000L)) runCatching { c.news.load("All") }
         if (p.alertNews && p.due("news_digest", 24 * 3600_000L)) runCatching { digest(c) }
+        runCatching { HeadlinesWidget.refreshAll(ctx) }
         return Result.success()
     }
 
@@ -44,15 +48,29 @@ class AlertsWorker(private val ctx: Context, params: WorkerParameters) : Corouti
         // Watchlist movies: release day and "this week"
         c.db.dao().watchlist().first().filter { it.type == "movie" }.take(20).forEach { w ->
             val d = runCatching { c.repo.details(MediaType.MOVIE, w.tmdbId) }.getOrNull() ?: return@forEach
+            if (c.prefs.alertStreaming) {
+                val seen = !c.prefs.markNotified("streamseed:${w.uid}") // false the first time: just record what is already available
+                val newFree = ArrayList<String>(); val newSub = ArrayList<String>()
+                d.providers?.free?.forEach { if (c.prefs.markNotified("stream:${w.uid}:free:$it")) newFree += it }
+                d.providers?.subscription?.forEach { if (c.prefs.markNotified("stream:${w.uid}:sub:$it")) newSub += it }
+                if (seen && (newFree.isNotEmpty() || newSub.isNotEmpty())) {
+                    val text = listOfNotNull(
+                        newFree.takeIf { it.isNotEmpty() }?.let { "Free with ads on " + it.joinToString() },
+                        newSub.takeIf { it.isNotEmpty() }?.let { "Included with " + it.joinToString() }
+                    ).joinToString(". ")
+                    Notifier.send(ctx, w.uid + "stream" + text.hashCode(), Notifier.HIGH, "${w.title} is now streaming", text)
+                }
+            }
             val date = d.releaseDate
             when {
-                date == t && c.prefs.markNotified("rel:${w.uid}:$date:today") ->
+                c.prefs.alertMovies && date == t && c.prefs.markNotified("rel:${w.uid}:$date:today") ->
                     Notifier.send(ctx, w.uid + "today", Notifier.HIGH, "${w.title} is out today", "A title on your watchlist releases today. Check where to watch.")
-                date > t && date <= today(3) && c.prefs.markNotified("rel:${w.uid}:$date:soon") ->
+                c.prefs.alertMovies && date > t && date <= today(3) && c.prefs.markNotified("rel:${w.uid}:$date:soon") ->
                     Notifier.send(ctx, w.uid + "soon", Notifier.HIGH, "${w.title} is coming soon", "Releases on $date.")
             }
         }
         // New popular releases today
+        if (!c.prefs.alertMovies) return
         val fresh = c.repo.discover(MediaType.MOVIE, 1, mapOf("sort_by" to "popularity.desc", "primary_release_date.gte" to t, "primary_release_date.lte" to t)).items.take(3)
         if (fresh.isNotEmpty() && c.prefs.markNotified("new:$t"))
             Notifier.send(ctx, "new$t", Notifier.NORMAL, "New releases today", fresh.joinToString(" • ") { it.title })
@@ -80,14 +98,22 @@ class AlertsWorker(private val ctx: Context, params: WorkerParameters) : Corouti
         }
     }
 
-    /** New headlines from the last 3 hours (max 3 per check). The first run only records what already exists. */
+    /** Fresh headlines: followed topics are important alerts; other headlines follow your category choices. */
     private suspend fun newsFlash(c: AppContainer) {
         val first = c.prefs.markNotified("news_seeded")
         val cutoff = System.currentTimeMillis() - 3 * 3600_000L
+        val topics = c.prefs.followTopics
+        val cats = c.prefs.flashCats
+        val flashOn = c.prefs.alertNewsFlash
+        val sportCats = setOf("Football", "Cricket", "Tennis", "Golf", "Rugby", "Formula 1")
+        fun wanted(n: NewsItem) = n.category in cats || (n.category in sportCats && "Sports" in cats)
         var sent = 0
         c.news.load("All").filter { (it.published ?: 0L) > cutoff }.sortedByDescending { it.published }.forEach { n ->
-            if (c.prefs.markNotified("n:${n.link}") && !first && sent < 3) {
-                Notifier.send(ctx, "n" + n.link, Notifier.NORMAL, n.source, n.title); sent++
+            val topic = topics.firstOrNull { n.title.contains(it, ignoreCase = true) }
+            if ((topic != null || (flashOn && wanted(n))) && c.prefs.markNotified("n:${n.link}") && !first && sent < 4) {
+                if (topic != null) Notifier.send(ctx, "n" + n.link, Notifier.HIGH, "Following: $topic", "${n.source}: ${n.title}")
+                else Notifier.send(ctx, "n" + n.link, Notifier.NORMAL, n.source, n.title)
+                sent++
             }
         }
     }
