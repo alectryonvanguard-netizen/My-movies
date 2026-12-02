@@ -47,6 +47,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.mymovie.app.AppContainer
+import com.mymovie.app.ai.Briefing
+import com.mymovie.app.data.local.SavedArticleEntity
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import com.mymovie.app.data.NewsItem
 import com.mymovie.app.ui.*
 import com.mymovie.app.ui.theme.*
@@ -65,6 +71,28 @@ class NewsViewModel(private val c: AppContainer) : ViewModel() {
     var failed by mutableStateOf(false); private set
     var updatedAt by mutableLongStateOf(0L); private set
     val categories get() = c.news.categories
+    val saved = c.db.dao().savedArticles().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val briefing = MutableStateFlow<UiState<String>?>(null)
+    val hasGroq get() = c.prefs.groqKey.isNotBlank()
+
+    fun toggleSave(n: NewsItem, isSaved: Boolean) {
+        viewModelScope.launch {
+            if (isSaved) c.db.dao().deleteSaved(n.link)
+            else c.db.dao().upsertSaved(SavedArticleEntity(n.link, n.title, n.source, n.category, n.image, n.published, System.currentTimeMillis()))
+        }
+    }
+
+    fun brief() {
+        briefing.value = UiState.Loading
+        viewModelScope.launch {
+            val heads = items.value.take(15).map { "${it.source}: ${it.title}" }
+            briefing.value = if (heads.isEmpty()) UiState.Error("No headlines to summarise yet.")
+            else Briefing.create(c.httpClient, c.prefs.groqKey, heads).fold(
+                { s -> UiState.Success(s) as UiState<String> },
+                { e -> UiState.Error(e.message ?: "Could not create the briefing.") }
+            )
+        }
+    }
     fun channels() = c.prefs.telegramChannels
     private var job: Job? = null
 
@@ -104,6 +132,7 @@ private fun styleFor(category: String): Pair<ImageVector, List<Color>> = when (c
     "Formula 1" -> Icons.Filled.SportsMotorsports to listOf(Color(0xFFB91C1C), Color(0xFF450A0A))
     "Reddit" -> Icons.Filled.Forum to listOf(Color(0xFFEA580C), Color(0xFF7C2D12))
     "Sports" -> Icons.Filled.EmojiEvents to listOf(Color(0xFF0369A1), Color(0xFF0C4A6E))
+    "Following" -> Icons.Filled.Favorite to listOf(Color(0xFFBE123C), Color(0xFF4C0519))
     "Telegram" -> Icons.Filled.Send to listOf(Color(0xFF0284C7), Color(0xFF075985))
     else -> Icons.Filled.GridView to listOf(Color(0xFF334155), Color(0xFF0F172A))
 }
@@ -136,6 +165,10 @@ fun NewsScreen(showMenu: Boolean, onMenu: () -> Unit, onSearch: (String) -> Unit
 
     val stories = remember(items, vm.category) { items.filter { it.image != null }.take(5) }
     val rest = remember(items, stories) { items.filter { it !in stories } }
+    val savedList by vm.saved.collectAsStateWithLifecycle()
+    val savedLinks = remember(savedList) { savedList.map { it.link }.toSet() }
+    var showBrief by remember { mutableStateOf(false) }
+    var noKey by remember { mutableStateOf(false) }
     val showTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
 
     Box(Modifier.fillMaxSize()) {
@@ -156,6 +189,11 @@ fun NewsScreen(showMenu: Boolean, onMenu: () -> Unit, onSearch: (String) -> Unit
                         style = MaterialTheme.typography.labelSmall, color = TextDim
                     )
                 }
+                Box(Modifier.size(46.dp).clip(CircleShape).border(1.5.dp, Teal.copy(alpha = 0.7f), CircleShape)
+                    .clickable { if (vm.hasGroq) { showBrief = true; vm.brief() } else noKey = true }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.AutoAwesome, "AI briefing", tint = Teal)
+                }
+                Spacer(Modifier.width(8.dp))
                 Box(Modifier.size(46.dp).clip(CircleShape).border(1.5.dp, Teal.copy(alpha = 0.7f), CircleShape).clickable { vm.refresh() }, contentAlignment = Alignment.Center) {
                     if (refreshing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Teal)
                     else Icon(Icons.Filled.Refresh, "Refresh", tint = Teal)
@@ -189,8 +227,32 @@ fun NewsScreen(showMenu: Boolean, onMenu: () -> Unit, onSearch: (String) -> Unit
                 Text(if (refreshing) "Fetching headlines…" else "No headlines could be loaded. Check your connection and refresh.", color = TextDim)
             } else LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (stories.isNotEmpty()) item(key = "hero") { TopStories(stories) { WebActivity.open(ctx, it.link, it.source) } }
-                items(rest, key = { it.link }) { n -> NewsCard(n) { WebActivity.open(ctx, n.link, n.source) } }
+                items(rest, key = { it.link }) { n ->
+                    NewsCard(n, n.link in savedLinks, { vm.toggleSave(n, n.link in savedLinks) }) { WebActivity.open(ctx, n.link, n.source) }
+                }
             }
+        }
+        if (noKey) AlertDialog(
+            onDismissRequest = { noKey = false }, title = { Text("AI briefing") },
+            text = { Text("Add a free Groq API key in Settings → AI briefing to get a short summary of today's headlines.") },
+            confirmButton = { TextButton({ noKey = false }) { Text("OK") } }
+        )
+        if (showBrief) {
+            val b by vm.briefing.collectAsStateWithLifecycle()
+            AlertDialog(
+                onDismissRequest = { showBrief = false }, title = { Text("Today's briefing") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        when (val x = b) {
+                            null, UiState.Loading -> CircularProgressIndicator(color = Teal)
+                            is UiState.Error -> Text(x.message)
+                            is UiState.Success -> Text(x.data)
+                        }
+                        Text("Written by AI from headlines only, so it can be wrong. Open the stories for details.", style = MaterialTheme.typography.labelSmall, color = TextDim)
+                    }
+                },
+                confirmButton = { TextButton({ showBrief = false }) { Text("Close") } }
+            )
         }
         if (showTop) Box(
             Modifier.align(Alignment.BottomEnd).padding(20.dp).size(48.dp).clip(CircleShape).background(AccentBrush)
@@ -255,7 +317,7 @@ private fun TopStories(stories: List<NewsItem>, onOpen: (NewsItem) -> Unit) {
 }
 
 @Composable
-private fun NewsCard(n: NewsItem, onClick: () -> Unit) {
+private fun NewsCard(n: NewsItem, saved: Boolean, onSave: () -> Unit, onClick: () -> Unit) {
     val shape = RoundedCornerShape(22.dp)
     val (icon, colors) = styleFor(n.category)
     val fresh = (n.published ?: 0L) > System.currentTimeMillis() - 2 * 3600_000L
@@ -282,8 +344,14 @@ private fun NewsCard(n: NewsItem, onClick: () -> Unit) {
                 n.published?.let { Text("  •  " + ago(it), color = TextDim, fontSize = 12.sp, maxLines = 1) }
             }
         }
-        Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0x1FFFFFFF)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.ChevronRight, null, tint = Color(0xFFE5E7EB), modifier = Modifier.size(20.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0x1FFFFFFF)).clickable(onClick = onSave), contentAlignment = Alignment.Center) {
+                Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, if (saved) "Remove from saved" else "Save for later",
+                    tint = if (saved) Teal else Color(0xFFE5E7EB), modifier = Modifier.size(18.dp))
+            }
+            Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0x1FFFFFFF)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.ChevronRight, null, tint = Color(0xFFE5E7EB), modifier = Modifier.size(20.dp))
+            }
         }
     }
 }
