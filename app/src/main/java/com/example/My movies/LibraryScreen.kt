@@ -53,6 +53,8 @@ class LibraryViewModel(c: AppContainer) : ViewModel() {
     val local = dao.localVideos().hot(emptyList())
     val downloads = dao.downloads().hot(emptyList())
     val searches = dao.searchHistory().hot(emptyList())
+    val saved = dao.savedArticles().hot(emptyList())
+    fun unsave(link: String) { viewModelScope.launch { dao.deleteSaved(link) } }
     private val dl = c.downloader
     fun deleteDownload(id: Long) { viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { dl.delete(id) } }
     fun deleteSearch(t: String) { viewModelScope.launch { dao.deleteSearch(t) } }
@@ -65,7 +67,7 @@ class LibraryViewModel(c: AppContainer) : ViewModel() {
 @Composable
 fun LibraryScreen(onItem: (MediaItem) -> Unit, onSearch: (String) -> Unit) {
     val vm = appViewModel { LibraryViewModel(it) }
-    val tabs = listOf("Watchlist", "Favourites", "Recent", "Offline", "My files", "Searches")
+    val tabs = listOf("Watchlist", "Favourites", "Recent", "Offline", "My files", "Searches", "Saved")
     var tab by rememberSaveable { mutableStateOf(0) }
     val ctx = LocalContext.current
     Column(Modifier.fillMaxSize()) {
@@ -74,6 +76,7 @@ fun LibraryScreen(onItem: (MediaItem) -> Unit, onSearch: (String) -> Unit) {
             tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
         }
         when (tab) {
+            6 -> SavedArticles(vm)
             0 -> PosterList(vm.watchlist.collectAsStateWithLifecycle().value, "Your watchlist is empty. Open a title and tap Watchlist.", onItem)
             1 -> PosterList(vm.favourites.collectAsStateWithLifecycle().value, "No favourites yet.", onItem)
             2 -> {
@@ -162,6 +165,26 @@ private fun LocalFiles(vm: LibraryViewModel) {
                         Text(f.name, Modifier.weight(1f).padding(12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         IconButton(onClick = { vm.removeLocal(f.uri) }) { Icon(Icons.Filled.Delete, "Remove") }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedArticles(vm: LibraryViewModel) {
+    val ctx = LocalContext.current
+    val saved by vm.saved.collectAsStateWithLifecycle()
+    if (saved.isEmpty()) { Empty("Tap the bookmark on a headline in News to read it later."); return }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(saved, key = { it.link }) { a ->
+            Surface(onClick = { com.mymovie.app.web.WebActivity.open(ctx, a.link, a.source) }, shape = RoundedCornerShape(16.dp), color = CardColor) {
+                Row(Modifier.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                        Text(a.title, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                        Text(a.source, style = MaterialTheme.typography.labelSmall, color = VioletSoft)
+                    }
+                    IconButton(onClick = { vm.unsave(a.link) }) { Icon(Icons.Filled.Delete, "Remove") }
                 }
             }
         }
