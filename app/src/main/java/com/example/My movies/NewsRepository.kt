@@ -50,10 +50,17 @@ class NewsRepository(client: OkHttpClient, private val prefs: Prefs, private val
     )
     val feeds: List<Feed> get() = baseFeeds + prefs.subreddits.map { Feed("r/$it", "https://www.reddit.com/r/$it/.rss?limit=20", "Reddit") }
     private val sportsCats = setOf("Sports", "Football", "Cricket", "Tennis", "Golf", "Rugby", "Formula 1")
-    val categories = listOf("All", "Movies", "Sports", "Football", "Cricket", "Tennis", "Golf", "Rugby", "Formula 1", "Reddit", "Telegram")
+    val categories = listOf("All", "Following", "Movies", "Sports", "Football", "Cricket", "Tennis", "Golf", "Rugby", "Formula 1", "Reddit", "Telegram")
 
-    private fun matches(category: String, itemCategory: String) =
-        when (category) { "All" -> true; "Sports" -> itemCategory in sportsCats; else -> itemCategory == category }
+    private fun feedMatches(category: String, feedCategory: String) =
+        when (category) { "All", "Following" -> true; "Sports" -> feedCategory in sportsCats; else -> feedCategory == category }
+
+    private fun itemMatches(category: String, item: NewsItem) = when (category) {
+        "All" -> true
+        "Sports" -> item.category in sportsCats
+        "Following" -> prefs.followTopics.any { item.title.contains(it, ignoreCase = true) }
+        else -> item.category == category
+    }
 
     private fun loadDisk() {
         if (loaded) return
@@ -66,12 +73,12 @@ class NewsRepository(client: OkHttpClient, private val prefs: Prefs, private val
     /** Instant: whatever was fetched last time. */
     fun cached(category: String): List<NewsItem> = synchronized(lock) {
         loadDisk()
-        store.values.filter { matches(category, it.category) }.sortedByDescending { it.published ?: 0L }.take(120)
+        store.values.filter { itemMatches(category, it) }.sortedByDescending { it.published ?: 0L }.take(120)
     }
 
     /** Emits the growing list each time a feed answers, newest first. */
     fun refresh(category: String): Flow<List<NewsItem>> = channelFlow {
-        val chosen = feeds.filter { matches(category, it.category) }
+        val chosen = feeds.filter { feedMatches(category, it.category) }
         chosen.map { f ->
             launch(Dispatchers.IO) {
                 val got = runCatching { fetch(f) }.getOrDefault(emptyList())
