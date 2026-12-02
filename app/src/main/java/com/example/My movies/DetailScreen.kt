@@ -223,7 +223,7 @@ private fun DetailContent(vm: DetailViewModel, d: MediaDetail, onItem: (MediaIte
                     SourceCard(
                         badge = v.kind.label.uppercase(), badgeColor = if (v.kind == VideoKind.TRAILER || v.kind == VideoKind.TEASER) KindTrailer else KindClip,
                         title = v.name, caption = "Plays inside the app (YouTube player)",
-                        onPlay = { playingVideo = v }
+                        onPlay = { WebActivity.open(ctx, v.embedUrl, v.name, referer = "https://com.mymovie.app") }
                     )
                 }
             }
