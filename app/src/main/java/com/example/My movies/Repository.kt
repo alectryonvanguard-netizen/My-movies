@@ -24,7 +24,7 @@ class MovieRepository(
         val t = when (mediaType) { "tv" -> MediaType.TV; "movie" -> MediaType.MOVIE; else -> default }
         return MediaItem(
             id, t, title ?: name.orEmpty(), overview.orEmpty(), Img.poster(posterPath), Img.backdrop(backdropPath),
-            voteAverage, (releaseDate ?: firstAirDate).orEmpty().take(4), genreIds, originalLanguage
+            voteAverage, (releaseDate ?: firstAirDate).orEmpty().take(4), genreIds, originalLanguage, (releaseDate ?: firstAirDate).orEmpty()
         )
     }
 
@@ -132,6 +132,16 @@ class MovieRepository(
             seeds.take(5).map { (t, id) -> async { runCatching { recommendations(t, id) }.getOrDefault(emptyList()) } }
                 .flatMap { it.await() }
         }.distinctBy { it.key }.filter { it.key !in owned }.take(20)
+    }
+
+    /** Most popular movies releasing in the next 4 months, sorted by release date. */
+    suspend fun upcomingMovies(): List<MediaItem> = tmdbCall {
+        fun day(offset: Int) = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, offset) }.time)
+        (1..3).flatMap { p ->
+            tmdb.discover("movie", p, mapOf("sort_by" to "popularity.desc", "primary_release_date.gte" to day(0), "primary_release_date.lte" to day(120)))
+                .toPage(MediaType.MOVIE).items
+        }.distinctBy { it.key }.filter { it.releaseDate.isNotBlank() }.sortedBy { it.releaseDate }
     }
 
     // ---------- Internet Archive (public-domain films) ----------
