@@ -34,11 +34,13 @@ import kotlinx.coroutines.launch
 
 enum class Dest(val route: String, val label: String, val icon: ImageVector) {
     Home("home", "Home", Icons.Filled.Home),
+    Today("today", "Today", Icons.Filled.Today),
     Movies("movies", "Movies", Icons.Filled.Movie),
     Tv("tv", "TV Series", Icons.Filled.Tv),
     Anime("anime", "Anime", Icons.Filled.Face),
     Sports("sports", "Live Sports", Icons.Filled.SportsSoccer),
     News("news", "News", Icons.Filled.Campaign),
+    Calendar("calendar", "Release calendar", Icons.Filled.CalendarMonth),
     Discover("discover", "Discover", Icons.Filled.Explore),
     Library("library", "My Library", Icons.Filled.Bookmark),
     Downloads("downloads", "Downloads", Icons.Filled.Download),
@@ -120,6 +122,10 @@ fun AppNav() {
                         onSearch = { q -> nav.navigate(if (q.isBlank()) "search" else "search?q=${Uri.encode(q)}") }
                     )
                 }
+                composable("today") {
+                    TodayScreen(onItem = { openItem(it.type, it.id) }, onNews = { go(Dest.News) }, onSports = { go(Dest.Sports) })
+                }
+                composable("calendar") { CalendarScreen { openItem(it.type, it.id) } }
                 composable("library") { LibraryScreen({ openItem(it.type, it.id) }, { q -> nav.navigate("search?q=${Uri.encode(q)}") }) }
                 composable("downloads") { DownloadsScreen { t, id -> openItem(t, id) } }
                 composable("settings") { SettingsScreen() }
