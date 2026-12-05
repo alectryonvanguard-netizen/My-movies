@@ -28,15 +28,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.mymovie.app.appContainer
 import kotlinx.coroutines.launch
 
-/**
- * Integrated Media3 player: MP4 / HLS / DASH / local files, resume, subtitles, audio tracks, speed (built-in
- * controls), quality presets + the real qualities the source offers, loading indicator and error recovery.
- */
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
     private var player: ExoPlayer? = null
@@ -44,7 +43,6 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var bar: LinearLayout
     private lateinit var errorBox: LinearLayout
     private lateinit var errorText: TextView
-
     private lateinit var url: String
     private lateinit var title: String
     private lateinit var uid: String
@@ -54,6 +52,7 @@ class PlayerActivity : ComponentActivity() {
     private var backdrop: String? = null
     private var live = false
     private var sidecarSubs: List<String> = emptyList()
+    private var requestHeaders: Map<String, String> = emptyMap()
     private var pickedSub: Uri? = null
     private var pickedSubMime: String = MimeTypes.APPLICATION_SUBRIP
     private var resumeMs = -1L
@@ -81,6 +80,9 @@ class PlayerActivity : ComponentActivity() {
         backdrop = intent.getStringExtra("backdrop")
         live = intent.getBooleanExtra("live", false)
         sidecarSubs = intent.getStringArrayListExtra("subs") ?: emptyList()
+        requestHeaders = intent.getStringArrayListExtra("requestHeaders")?.chunked(2)?.mapNotNull { pair ->
+            pair.getOrNull(1)?.let { pair[0] to it }
+        }?.toMap().orEmpty()
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -92,43 +94,29 @@ class PlayerActivity : ComponentActivity() {
             keepScreenOn = true
         }
         root.addView(playerView)
-
         bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END)
-                .apply { setMargins(16, 16, 16, 0) }
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(16, 16, 16, 0) }
         }
         fun barButton(text: String, onClick: () -> Unit) = Button(this).apply {
-            this.text = text; setTextColor(Color.WHITE); setBackgroundColor(0x99000000.toInt())
-            setOnClickListener { onClick() }; bar.addView(this)
+            this.text = text; setTextColor(Color.WHITE); setBackgroundColor(0x99000000.toInt()); setOnClickListener { onClick() }; bar.addView(this)
         }
         barButton("Quality") { showQuality() }
         barButton("Subtitle file") { pickSubtitle.launch(arrayOf("*/*")) }
         barButton("Close") { finish() }
         root.addView(bar)
-
         errorText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER; setPadding(48, 24, 48, 24) }
         errorBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; visibility = View.GONE
-            setBackgroundColor(0xCC000000.toInt())
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; visibility = View.GONE; setBackgroundColor(0xCC000000.toInt())
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             addView(errorText)
-            addView(Button(this@PlayerActivity).apply {
-                text = "Retry"
-                setOnClickListener { errorBox.visibility = View.GONE; player?.let { it.prepare(); it.playWhenReady = true } }
-            })
+            addView(Button(this@PlayerActivity).apply { text = "Retry"; setOnClickListener { errorBox.visibility = View.GONE; player?.let { it.prepare(); it.playWhenReady = true } } })
             addView(Button(this@PlayerActivity).apply { text = "Close"; setOnClickListener { finish() } })
         }
         root.addView(errorBox)
-
-        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
-            bar.visibility = if (v == View.VISIBLE) View.VISIBLE else View.GONE
-        })
+        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> bar.visibility = if (v == View.VISIBLE) View.VISIBLE else View.GONE })
         setContentView(root)
-        WindowInsetsControllerCompat(window, root).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+        WindowInsetsControllerCompat(window, root).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
     }
 
     override fun onStart() {
@@ -155,27 +143,24 @@ class PlayerActivity : ComponentActivity() {
 
     private fun applyCap(cap: Int?, forceHighest: Boolean) {
         val p = player ?: return
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-            .setMaxVideoSize(Int.MAX_VALUE, cap ?: Int.MAX_VALUE)
-            .setForceHighestSupportedBitrate(forceHighest).build()
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .setMaxVideoSize(Int.MAX_VALUE, cap ?: Int.MAX_VALUE).setForceHighestSupportedBitrate(forceHighest).build()
     }
 
     private fun initPlayer() {
         if (player != null) return
         val prefs = appContainer.prefs
-        val p = ExoPlayer.Builder(this).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
+        val httpFactory = DefaultHttpDataSource.Factory().setDefaultRequestProperties(requestHeaders)
+        val mediaSourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, httpFactory))
+        val p = ExoPlayer.Builder(this).setMediaSourceFactory(mediaSourceFactory).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_READY) errorBox.visibility = View.GONE }
             override fun onPlayerError(error: PlaybackException) {
                 errorText.text = when (error.errorCode) {
-                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
-                        "Network problem. Check your connection and retry."
-                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
-                        "The source refused the request. The link may have expired or be restricted in your region."
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Network problem. Check your connection and retry."
+                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The source refused the request. Check the Jellyfin server, access permissions, and media format."
                     PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
-                    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED ->
-                        "This stream could not be decoded on this device."
+                    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED -> "This stream could not be decoded on this device."
                     else -> "Playback error (${error.errorCodeName})."
                 }
                 errorBox.visibility = View.VISIBLE
@@ -185,13 +170,10 @@ class PlayerActivity : ComponentActivity() {
         if (prefs.audioLang.isNotBlank()) tp.setPreferredAudioLanguage(prefs.audioLang)
         if (prefs.subtitleLang.isNotBlank()) tp.setPreferredTextLanguage(prefs.subtitleLang)
         p.trackSelectionParameters = tp.build()
-        playerView.player = p
-        player = p
+        playerView.player = p; player = p
         val (cap, force) = capFor(prefs.qualityPreset)
         applyCap(cap, force)
-        p.setMediaItem(buildItem(), resumeMs.coerceAtLeast(0))
-        p.playWhenReady = true
-        p.prepare()
+        p.setMediaItem(buildItem(), resumeMs.coerceAtLeast(0)); p.playWhenReady = true; p.prepare()
     }
 
     private fun mimeFor(u: String): String? {
@@ -200,61 +182,36 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun buildItem(): MediaItem {
-        val subs = sidecarSubs.map {
-            MediaItem.SubtitleConfiguration.Builder(Uri.parse(it))
-                .setMimeType(if (it.endsWith(".vtt", true)) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
-                .setLabel("Subtitles").build()
-        }.toMutableList()
-        pickedSub?.let {
-            subs += MediaItem.SubtitleConfiguration.Builder(it).setMimeType(pickedSubMime).setLabel("Selected file")
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
-        }
+        val subs = sidecarSubs.map { MediaItem.SubtitleConfiguration.Builder(Uri.parse(it))
+            .setMimeType(if (it.endsWith(".vtt", true)) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP).setLabel("Subtitles").build() }.toMutableList()
+        pickedSub?.let { subs += MediaItem.SubtitleConfiguration.Builder(it).setMimeType(pickedSubMime).setLabel("Selected file").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build() }
         return MediaItem.Builder().setUri(url).apply { mimeFor(url)?.let { setMimeType(it) } }
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
-            .setSubtitleConfigurations(subs).build()
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).setSubtitleConfigurations(subs).build()
     }
 
     private fun hLabel(h: Int) = if (h >= 2160) "4K (${h}p)" else "${h}p"
-
-    /** Lists only qualities the loaded source actually provides. */
-    private fun qualityOptions(p: Player): List<QualityOption> =
-        p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { g ->
-            (0 until g.length).filter { g.isTrackSupported(it) && g.getTrackFormat(it).height > 0 }
-                .map { i -> QualityOption(g.getTrackFormat(i).height, g.getTrackFormat(i).bitrate, g, i) }
-        }.sortedWith(compareBy({ it.height }, { -it.bitrate })).distinctBy { it.height }
+    private fun qualityOptions(p: Player): List<QualityOption> = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { g ->
+        (0 until g.length).filter { g.isTrackSupported(it) && g.getTrackFormat(it).height > 0 }
+            .map { i -> QualityOption(g.getTrackFormat(i).height, g.getTrackFormat(i).bitrate, g, i) }
+    }.sortedWith(compareBy({ it.height }, { -it.bitrate })).distinctBy { it.height }
 
     private fun showQuality() {
         val p = player ?: return
         val opts = qualityOptions(p)
         if (opts.size <= 1) {
             val only = opts.firstOrNull()
-            AlertDialog.Builder(this).setTitle("Video quality")
-                .setMessage(if (only != null) "This source provides a single quality: ${hLabel(only.height)}." else "Quality information is not available yet.")
-                .setPositiveButton("OK", null).show()
+            AlertDialog.Builder(this).setTitle("Video quality").setMessage(if (only != null) "This source provides a single quality: ${hLabel(only.height)}." else "Quality information is not available yet.").setPositiveButton("OK", null).show()
             return
         }
-        fun effective(cap: Int?): QualityOption? =
-            if (cap == null) opts.maxByOrNull { it.height } else (opts.filter { it.height <= cap }.maxByOrNull { it.height } ?: opts.minByOrNull { it.height })
+        fun effective(cap: Int?): QualityOption? = if (cap == null) opts.maxByOrNull { it.height } else (opts.filter { it.height <= cap }.maxByOrNull { it.height } ?: opts.minByOrNull { it.height })
         val presets = listOf("AUTO" to "Auto (adaptive)", "DATA_SAVER" to "Data Saver", "BALANCED" to "Balanced", "HD" to "HD", "FULL" to "Full Quality")
         val labels = ArrayList<String>()
-        presets.forEach { (k, name) ->
-            val (cap, _) = capFor(k)
-            labels += if (k == "AUTO") name else "$name · up to ${effective(cap)?.let { hLabel(it.height) } ?: "?"}"
-        }
+        presets.forEach { (k, name) -> val (cap, _) = capFor(k); labels += if (k == "AUTO") name else "$name · up to ${effective(cap)?.let { hLabel(it.height) } ?: "?"}" }
         opts.forEach { labels += "Fixed: ${hLabel(it.height)}" }
-        AlertDialog.Builder(this).setTitle("Video quality")
-            .setItems(labels.toTypedArray()) { _, i ->
-                if (i < presets.size) {
-                    val k = presets[i].first
-                    appContainer.prefs.qualityPreset = k
-                    val (cap, force) = capFor(k)
-                    applyCap(cap, force)
-                } else {
-                    val o = opts[i - presets.size]
-                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                        .setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, listOf(o.index))).build()
-                }
-            }.show()
+        AlertDialog.Builder(this).setTitle("Video quality").setItems(labels.toTypedArray()) { _, i ->
+            if (i < presets.size) { val k = presets[i].first; appContainer.prefs.qualityPreset = k; val (cap, force) = capFor(k); applyCap(cap, force) }
+            else { val o = opts[i - presets.size]; p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, listOf(o.index))).build() }
+        }.show()
     }
 
     private fun persist() {

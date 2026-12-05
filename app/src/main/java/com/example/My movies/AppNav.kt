@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package com.mymovie.app.ui
 
 import android.net.Uri
@@ -32,12 +30,14 @@ import com.mymovie.app.ui.screens.*
 import com.mymovie.app.ui.theme.*
 import kotlinx.coroutines.launch
 
+
 enum class Dest(val route: String, val label: String, val icon: ImageVector) {
     Home("home", "Home", Icons.Filled.Home),
     Today("today", "Today", Icons.Filled.Today),
     Movies("movies", "Movies", Icons.Filled.Movie),
     Tv("tv", "TV Series", Icons.Filled.Tv),
     Anime("anime", "Anime", Icons.Filled.Face),
+    Jellyfin("jellyfin", "My Jellyfin", Icons.Filled.VideoLibrary),
     Sports("sports", "Live Sports", Icons.Filled.SportsSoccer),
     News("news", "News", Icons.Filled.Campaign),
     Calendar("calendar", "Release calendar", Icons.Filled.CalendarMonth),
@@ -89,6 +89,7 @@ fun AppNav() {
                 composable("movies") { CatalogScreen(CatalogKind.MOVIES, { openItem(it.type, it.id) }, { go(Dest.Settings) }) }
                 composable("tv") { CatalogScreen(CatalogKind.TV, { openItem(it.type, it.id) }, { go(Dest.Settings) }) }
                 composable("anime") { CatalogScreen(CatalogKind.ANIME, { openItem(it.type, it.id) }, { go(Dest.Settings) }) }
+                composable("jellyfin") { JellyfinScreen() }
                 composable(
                     "discover?genre={genre}&country={country}&lang={lang}",
                     arguments = listOf("genre", "country", "lang").map { n -> navArgument(n) { type = NavType.StringType; nullable = true; defaultValue = null } }
@@ -131,18 +132,12 @@ fun AppNav() {
                 composable("settings") { SettingsScreen() }
                 composable(
                     "detail/{type}/{id}",
-                    arguments = listOf(
-                        navArgument("type") { type = NavType.StringType },
-                        navArgument("id") { type = NavType.IntType }
-                    )
+                    arguments = listOf(navArgument("type") { type = NavType.StringType }, navArgument("id") { type = NavType.IntType })
                 ) { e ->
                     DetailScreen(
-                        type = MediaType.from(e.arguments?.getString("type")),
-                        id = e.arguments?.getInt("id") ?: 0,
-                        onBack = { nav.popBackStack() },
-                        onItem = { openItem(it.type, it.id) },
-                        onPerson = { nav.navigate("person/$it") },
-                        onOpenSettings = { go(Dest.Settings) }
+                        type = MediaType.from(e.arguments?.getString("type")), id = e.arguments?.getInt("id") ?: 0,
+                        onBack = { nav.popBackStack() }, onItem = { openItem(it.type, it.id) },
+                        onPerson = { nav.navigate("person/$it") }, onOpenSettings = { go(Dest.Settings) }
                     )
                 }
             }
@@ -171,9 +166,7 @@ fun AppNav() {
                         Column(Modifier.statusBarsPadding().padding(12.dp)) {
                             Logo()
                             Spacer(Modifier.height(20.dp))
-                            Dest.entries.forEach { d ->
-                                SidebarItem(d, d == current) { go(d); scope.launch { drawerState.close() } }
-                            }
+                            Dest.entries.forEach { d -> SidebarItem(d, d == current) { go(d); scope.launch { drawerState.close() } } }
                             Spacer(Modifier.height(24.dp))
                             AdFreeCard()
                         }
@@ -191,24 +184,17 @@ private fun Logo() {
             Icon(Icons.Filled.PlayArrow, null, tint = Color.White)
         }
         Spacer(Modifier.width(10.dp))
-        Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Black)) { append("My ") }
-                withStyle(SpanStyle(color = VioletSoft, fontWeight = FontWeight.Black)) { append("Movie") }
-            },
-            style = MaterialTheme.typography.titleLarge
-        )
+        Text(buildAnnotatedString {
+            withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Black)) { append("My ") }
+            withStyle(SpanStyle(color = VioletSoft, fontWeight = FontWeight.Black)) { append("Movie") }
+        }, style = MaterialTheme.typography.titleLarge)
     }
 }
 
 @Composable
 private fun SidebarItem(d: Dest, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) Violet else Color.Transparent,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-    ) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = if (selected) Violet else Color.Transparent,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(d.icon, null, tint = if (selected) Color.White else TextDim)
             Spacer(Modifier.width(14.dp))
@@ -232,10 +218,7 @@ private fun AdFreeCard() {
 private fun TopBar(showMenu: Boolean, onMenu: () -> Unit, onSearch: () -> Unit) {
     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (showMenu) IconButton(onClick = onMenu) { Icon(Icons.Filled.Menu, "Menu") }
-        Surface(
-            onClick = onSearch, shape = RoundedCornerShape(28.dp), color = CardColor,
-            border = BorderStroke(1.dp, Outline), modifier = Modifier.weight(1f).height(48.dp)
-        ) {
+        Surface(onClick = onSearch, shape = RoundedCornerShape(28.dp), color = CardColor, border = BorderStroke(1.dp, Outline), modifier = Modifier.weight(1f).height(48.dp)) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Search, null, tint = TextDim)
                 Spacer(Modifier.width(12.dp))
